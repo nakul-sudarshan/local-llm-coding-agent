@@ -1,0 +1,50 @@
+{
+  "permissions": {
+    "defaultMode": "default",
+    "allow": [
+      "Read",
+      "Glob",
+      "Grep",
+      "Bash(plan-step next)",
+      "Bash(plan-step verify)",
+      "Bash(plan-step status)",
+      "Bash(plan-step done)",
+      "Bash(plan-step block *)",
+      "Bash(plan-step --plan *)",
+      "Bash(bash step*.sh)",
+      "Bash(bash assemble.sh)"
+    ],
+    "deny": [
+      "Read(~/.ssh/**)",
+      "Read(~/.gnupg/**)",
+      "Read(**/.env)",
+      "Read(**/.env.*)",
+      "Read(**/secrets.*)",
+      "WebSearch",
+      "Agent",
+      "Skill",
+      "Edit(**/PLAN.md)",
+      "Edit(**/.plan/**)",
+      "Bash(plan-step lock *)",
+      "Bash(plan-step --plan * lock *)",
+      "Edit(**/tests/**)",
+      "Edit(**/*.test.*)",
+      "Edit(**/test_*.py)",
+      "Edit(**/step*.sh)",
+      "Edit(**/assemble.sh)"
+    ]
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "py -3 \"$HOME/.local/bin/plan-step-stop-hook.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

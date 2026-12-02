@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Claude Code backed by a local Ollama model. The global ~/.claude/settings.json is not changed.
+#
+#   claude-local                      # default model: gpt-oss-20b-code
+#   claude-local -m laguna            # aliases: gpt-oss, laguna, gemma (or any Ollama model name)
+#   claude-local -p "/execute-plan"   # other arguments go straight to `claude`
+#
+# Env overrides: LOCAL_MODEL, LOCAL_SETTINGS (permission file), LOCAL_CTX, LOCAL_MAX_OUT, LOCAL_EFFORT,
+# LOCAL_TOOLS, LOCAL_PROXY=0 (bypass ollama-tool-proxy), LOCAL_PROXY_PORT.
+set -euo pipefail
+
+MODEL="${LOCAL_MODEL:-gpt-oss-20b-code}"
+if [[ "${1:-}" == "-m" || "${1:-}" == "--local-model" ]]; then
+  MODEL="${2:?claude-local: -m needs a model name}"; shift 2
+fi
+case "$MODEL" in
+  gpt-oss) MODEL="gpt-oss-20b-code" ;;
+  laguna)  MODEL="laguna-xs-2.1-code" ;;
+  gemma)   MODEL="gemma4-12b-code" ;;
+esac
+
+OLLAMA_URL="http://localhost:11434"
+PROXY_PORT="${LOCAL_PROXY_PORT:-11435}"
+export ANTHROPIC_AUTH_TOKEN="ollama"
+export ANTHROPIC_API_KEY=""
+export NO_PROXY="localhost,127.0.0.1${NO_PROXY:+,$NO_PROXY}"
+export no_proxy="$NO_PROXY"
+
+if ! curl -sf -m 3 "$OLLAMA_URL/api/tags" >/dev/null; then
+  echo "claude-local: Ollama is not reachable at $OLLAMA_URL" >&2
+  exit 1
+fi
+
+# gpt-oss calls tools it was trained with (Search, Find, Open...) that Claude Code doesn't have.
+# ollama-tool-proxy rewrites those calls into equivalent Bash grep/find commands.
+# LOCAL_PROXY=0 talks to Ollama directly. Proxy log: ~/.cache/ollama-tool-proxy.log
+if [[ "${LOCAL_PROXY:-1}" == 1 ]]; then
+  # Proxy code updated since the running proxy started, and no other local session uses it: restart.
+  ppid_="$(pgrep -f "bin/ollama-tool-proxy --port $PROXY_PORT" | head -1 || true)"
+  if [[ -n "$ppid_" ]] && ! pgrep -f "^claude --model" >/dev/null; then
+    started=$(( $(date +%s) - $(ps -o etimes= -p "$ppid_" | tr -d ' ') ))
+    if (( $(stat -c %Y "$(command -v ollama-tool-proxy)") > started )); then
+      kill "$ppid_" 2>/dev/null || true
+      timeout 1 tail --pid="$ppid_" -f /dev/null || true
+      echo "claude-local: restarted ollama-tool-proxy (code was updated)" >&2
+    fi
+  fi
+  if ! curl -sf -m 2 "http://127.0.0.1:$PROXY_PORT/api/tags" >/dev/null; then
+    mkdir -p ~/.cache
+    nohup ollama-tool-proxy --port "$PROXY_PORT" --upstream "$OLLAMA_URL" \
+      >>~/.cache/ollama-tool-proxy.log 2>&1 &
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      curl -sf -m 1 "http://127.0.0.1:$PROXY_PORT/api/tags" >/dev/null && break
+      timeout 0.3 tail -f /dev/null || true
+    done
+  fi
+  export ANTHROPIC_BASE_URL="http://127.0.0.1:$PROXY_PORT"
+else
+  export ANTHROPIC_BASE_URL="$OLLAMA_URL"
+fi
+
+# Claude Code doesn't know a local model's limits (it assumes 1M context), so read them
+# from the model's Modelfile. Without this it never compacts and Ollama silently drops
+# the oldest context.
+params="$(ollama show "$MODEL" --parameters 2>/dev/null)" || {
+  echo "claude-local: Ollama has no model named '$MODEL' (see: ollama list)" >&2
+  exit 1
+}
+ctx="$(awk '$1=="num_ctx"{print $2}' <<<"$params")"
+out="$(awk '$1=="num_predict"{print $2}' <<<"$params")"
+if [[ -z "$ctx" && -z "${LOCAL_CTX:-}" ]]; then
+  echo "claude-local: warning: '$MODEL' sets no num_ctx; assuming 65536. Use a *-code variant." >&2
+fi
+export CLAUDE_CODE_MAX_CONTEXT_TOKENS="${LOCAL_CTX:-${ctx:-65536}}"
+export CLAUDE_CODE_MAX_OUTPUT_TOKENS="${LOCAL_MAX_OUT:-${out:-8192}}"
+
+# Claude Code uses several model tiers internally (e.g. a small one for background tasks);
+# point all of them at the local model so nothing asks Ollama for a Claude model name.
+export ANTHROPIC_DEFAULT_OPUS_MODEL="$MODEL"
+export ANTHROPIC_DEFAULT_SONNET_MODEL="$MODEL"
+export ANTHROPIC_DEFAULT_HAIKU_MODEL="$MODEL"
+export CLAUDE_CODE_SUBAGENT_MODEL="$MODEL"
+export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+
+# Claude Code asks for effort "high" by default; gpt-oss then reasons for 1-2 minutes per turn.
+# "low" measured ~5x less reasoning but medium makes fewer implementation mistakes; default medium.
+# Override with --effort low|high or LOCAL_EFFORT.
+effort=(--effort "${LOCAL_EFFORT:-medium}")
+for a in "$@"; do [[ "$a" == --effort* ]] && effort=(); done
+
+# Only offer the tools the implementer needs; unfamiliar extras (ToolSearch, Workflow...) confuse
+# gpt-oss and cost context. Override with LOCAL_TOOLS="..." or by passing --tools yourself.
+tools=(--tools "${LOCAL_TOOLS:-Bash,Read,Edit,Write}")
+for a in "$@"; do [[ "$a" == --tools* ]] && tools=(); done
+
+exec claude --model "$MODEL" "${effort[@]}" "${tools[@]}" --settings "${LOCAL_SETTINGS:-$HOME/.claude/local-settings.json}" "$@"

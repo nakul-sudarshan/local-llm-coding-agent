@@ -10,6 +10,41 @@ A general guide to:
 Each section that depends on the operating system has an **🐧 Ubuntu** part and a **🪟 Windows** part.
 Everything else applies to both.
 
+## Repository contents
+
+```
+README.md                         this guide
+install.sh / install.ps1          installers for Ubuntu / Windows (user-level, no admin rights)
+bin/
+  claude-local                    Ubuntu wrapper: Claude Code against Ollama (section 5)
+  ollama-tool-proxy.py            repairs tool calls the model invented (section 5.5)
+  plan-step.py                    step-by-step plan runner and checker (section 7.3)
+  plan-step-stop-hook.py          Claude Code Stop hook (section 7.5)
+  windows/
+    claude-local.ps1, .cmd        Windows wrapper + cmd shim
+    plan-step, plan-step.cmd      Git Bash shim + cmd/PowerShell shim
+modelfiles/<name>/Modelfile       the *-code models (section 4.3)
+claude/commands/*.md              Claude Code slash commands: plan-for-local, execute-plan, review-local
+claude/local-settings*.json       permissions + Stop hook for claude-local (Ubuntu / Windows)
+copilot/agents/*.agent.md         VS Code Copilot agents: Local Planner / Implementer / Reviewer
+```
+
+## Quick install
+
+Do sections 3 (Ollama) and 5.1 (Claude Code) first, and pull the base models
+(`ollama pull gpt-oss:20b`, `ollama pull gemma4:12b`). Then:
+
+| 🐧 Ubuntu | 🪟 Windows (PowerShell) |
+|---|---|
+| `./install.sh --models` | `powershell -ExecutionPolicy Bypass -File .\install.ps1 -Models` |
+
+The installers copy everything into `~/.local/bin`, `~/.claude` and `~/.copilot`
+(`%USERPROFILE%\...` on Windows), build the `*-code` models for every base model that's already
+pulled, and add `~/.local/bin` to `PATH` on Windows (on Ubuntu they print the line to add).
+**Existing files that differ are skipped**; use `FORCE=1 ./install.sh` / `-Force` to overwrite them.
+
+Test: `claude-local -p "say hi"`.
+
 ---
 
 ## 1. The big picture
@@ -60,9 +95,8 @@ model's own judgment, so a weak model can't claim it finished when it didn't.
 | `plan-step-stop-hook` | Claude Code Stop hook that stops the model ending a turn partway through a plan | Claude Code route |
 | Slash commands / custom agents | The three role prompts | Planner/Implementer/Reviewer |
 
-`ollama-tool-proxy`, `plan-step` and `plan-step-stop-hook` are small Python scripts that use only
-the standard library. Sections 5.5 and 7.3 describe what they do, so you can copy an existing
-version or write your own.
+`ollama-tool-proxy`, `plan-step` and `plan-step-stop-hook` are small Python scripts in `bin/` that
+use only the standard library (Python 3.8+), so the same files run on Ubuntu and Windows.
 
 ---
 
@@ -323,6 +357,9 @@ so the Modelfile is the only place they're defined.
 
 ### 5.4a 🐧 Ubuntu: `~/.local/bin/claude-local`
 
+The full script is `bin/claude-local` (adds a `laguna` alias and restarts the proxy when its code
+has changed). The core of it:
+
 ```bash
 #!/usr/bin/env bash
 # Claude Code backed by a local Ollama model.
@@ -383,6 +420,8 @@ chmod +x ~/.local/bin/claude-local      # ~/.local/bin must be on PATH
 ```
 
 ### 5.4b 🪟 Windows: `%USERPROFILE%\.local\bin\claude-local.ps1`
+
+The repo version is `bin/windows/claude-local.ps1` (it finds the proxy next to itself). The core of it:
 
 ```powershell
 # Claude Code backed by a local Ollama model.
@@ -579,31 +618,28 @@ Marks: `[ ]` todo · `[x]` verified · `[!]` blocked.
 
 #### Installing `plan-step`
 
-**🐧 Ubuntu**
+The installers do this. By hand:
+
+**🐧 Ubuntu.** Install it without the `.py` extension:
 
 ```bash
-cp plan-step plan-step-stop-hook ~/.local/bin/
-chmod +x ~/.local/bin/plan-step ~/.local/bin/plan-step-stop-hook
+install -m 755 bin/plan-step.py ~/.local/bin/plan-step
+install -m 755 bin/plan-step-stop-hook.py ~/.local/bin/plan-step-stop-hook
 plan-step status          # "no PLAN.md" means it's installed
 ```
 
-**🪟 Windows.** Keep the Python files with a `.py` extension and add two small shims, so the
-command works both in Git Bash (where Claude Code and Copilot agents run commands) and in PowerShell:
+**🪟 Windows.** Keep the `.py` extension and add the two shims from `bin/windows/`, so the command
+works both in Git Bash (where Claude Code and Copilot agents run commands) and in PowerShell/cmd:
 
 ```powershell
 $bin = "$HOME\.local\bin"
-Copy-Item plan-step.py, plan-step-stop-hook.py $bin
-# Git Bash shim (no extension, LF line endings):
-[IO.File]::WriteAllText("$bin\plan-step", "#!/usr/bin/env bash`nexec py -3 `"`$(dirname `"`$0`")/plan-step.py`" `"`$@`"`n")
-# PowerShell / cmd shim:
-Set-Content "$bin\plan-step.cmd" '@py -3 "%~dp0plan-step.py" %*'
+Copy-Item bin\plan-step.py, bin\plan-step-stop-hook.py, bin\windows\plan-step, bin\windows\plan-step.cmd $bin
 ```
 
-> **Windows: which `bash` runs the Verify commands.** `plan-step verify` runs `bash -c`. When
-> started from Git Bash this is Git's bash, which is what you want. Started from PowerShell, `bash`
-> may resolve to `C:\Windows\System32\bash.exe` (WSL), which can't see your Windows paths the same
-> way. Either always run `plan-step` from Git Bash, or change the script to use the path in
-> `CLAUDE_CODE_GIT_BASH_PATH` when it's set.
+> **Windows: which `bash` runs the Verify commands.** A bare `bash` on Windows may be WSL's
+> (`C:\Windows\System32\bash.exe`). `plan-step` therefore uses, in order: `PLAN_STEP_BASH`,
+> `CLAUDE_CODE_GIT_BASH_PATH`, then Git for Windows' default `bash.exe` locations. It also prints
+> paths with forward slashes (`cd C:/Users/...`), because Git Bash removes backslashes.
 >
 > Write `Verify:` commands that work in Git Bash: use `python` (or `py -3`) rather than `python3`
 > if only the python.org installer is present, and avoid Linux-only tools.
@@ -631,6 +667,9 @@ Set-Content "$bin\plan-step.cmd" '@py -3 "%~dp0plan-step.py" %*'
 ```
 
 ### 7.5 Claude Code: slash commands and settings
+
+The complete files are in `claude/commands/` and `claude/local-settings*.json`. The versions below
+are shortened to show the structure.
 
 `disable-model-invocation: true` means only you can start a command; the model can't call it by
 itself. `$ARGUMENTS` is whatever you type after the command.
@@ -807,8 +846,8 @@ can't loop forever.
 
 ### 7.6 VS Code Copilot: custom agents
 
-These are the same three roles, as `*.agent.md` files. The frontmatter picks the model and tools
-for each role:
+These are the same three roles, as `*.agent.md` files (complete versions in `copilot/agents/`).
+The frontmatter picks the model and tools for each role:
 
 ```yaml
 # local-planner.agent.md
@@ -923,10 +962,8 @@ with `plan-step --plan <folder> lock ...`, give the planner at most 3–5 plans 
 - [ ] Ollama installed, `override.conf` applied, service restarted
 - [ ] Base models pulled, `-code` models created from Modelfiles, `ollama ps` shows GPU
 - [ ] Claude Code installed; `~/.local/bin` on `PATH`
-- [ ] `claude-local`, `ollama-tool-proxy`, `plan-step`, `plan-step-stop-hook` in `~/.local/bin`, executable
-- [ ] `~/.claude/local-settings.json` with the Stop hook path
-- [ ] `~/.claude/commands/{plan-for-local,execute-plan,review-local}.md`
-- [ ] (Copilot) Ollama extension; `~/.copilot/agents/local-{planner,implementer,reviewer}.agent.md`
+- [ ] `./install.sh --models` (scripts, commands, agents, `local-settings.json`, `*-code` models)
+- [ ] (Copilot) Ollama extension installed; agent model names match the model picker
 - [ ] Test: `claude-local -p "say hi"`, then a small plan from start to finish
 
 ### 🪟 Windows
@@ -935,9 +972,8 @@ with `plan-step --plan <folder> lock ...`, give the planner at most 3–5 plans 
 - [ ] Ollama installed, `setx` variables set, tray app restarted
 - [ ] Base models pulled, `-code` models created from Modelfiles, `ollama ps` shows GPU
 - [ ] Git for Windows + Python 3 (python.org, with the `py` launcher) installed
-- [ ] Claude Code installed; `%USERPROFILE%\.local\bin` on the user `PATH`
-- [ ] `claude-local.ps1` + `claude-local.cmd`, `ollama-tool-proxy.py`, `plan-step.py` + both shims, `plan-step-stop-hook.py`
-- [ ] `%USERPROFILE%\.claude\local-settings.json` with the `py -3 ...` Stop hook command
-- [ ] `%USERPROFILE%\.claude\commands\{plan-for-local,execute-plan,review-local}.md`
-- [ ] (Copilot) Ollama extension; Git Bash as default terminal; `%USERPROFILE%\.copilot\agents\local-*.agent.md`
+- [ ] Claude Code installed
+- [ ] `install.ps1 -Models` (scripts, shims, commands, agents, `local-settings.json`, `*-code` models, `PATH`)
+- [ ] New terminal opened; `claude-local`, `plan-step` (PowerShell) and `plan-step` (Git Bash) all found
+- [ ] (Copilot) Ollama extension; Git Bash as default terminal; agent model names match the model picker
 - [ ] Test: `claude-local -p "say hi"`, then a small plan from start to finish

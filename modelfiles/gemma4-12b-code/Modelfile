@@ -1,0 +1,8 @@
+# Coding/agent variant of gemma4:12b for Claude Code via Ollama.
+# Context: 64K = room for Claude Code's system prompt + tools + a working session,
+#          while keeping prompt processing reasonably fast (~500-700 tok/s on RTX 3500 Ada).
+# Sampling: Gemma's recommended defaults (temp 1.0, top_k 64, top_p 0.95) inherited from base.
+# No SYSTEM block: agents send their own system prompt, which replaces it.
+FROM gemma4:12b
+PARAMETER num_ctx 65536
+PARAMETER num_predict 8192

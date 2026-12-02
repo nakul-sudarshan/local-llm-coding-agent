@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Git Bash shim: lets the agents run `plan-step ...` on Windows.
+exec py -3 "$(dirname "$0")/plan-step.py" "$@"

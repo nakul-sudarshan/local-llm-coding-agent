@@ -1,0 +1,6 @@
+# Coding variant of laguna-xs-2.1 for claude-local and Copilot agents.
+# 64K context fits a 12 GB GPU (measured); must match CLAUDE_CODE_MAX_CONTEXT_TOKENS,
+# which claude-local reads from here automatically.
+FROM laguna-xs-2.1
+PARAMETER num_ctx 65536
+PARAMETER num_predict 8192
