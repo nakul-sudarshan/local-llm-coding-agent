@@ -10,6 +10,10 @@ A general guide to:
 Each section that depends on the operating system has an **🐧 Ubuntu** part and a **🪟 Windows** part.
 Everything else applies to both.
 
+**Note**: Windows scripts have not been verified or tested. Report any errors to the repository owner or feel free to contribute fixes.
+
+
+
 ## Repository contents
 
 ```
@@ -357,7 +361,7 @@ so the Modelfile is the only place they're defined.
 
 ### 5.4a 🐧 Ubuntu: `~/.local/bin/claude-local`
 
-The full script is `bin/claude-local` (adds a `laguna` alias and restarts the proxy when its code
+The full script is [bin/claude-local](bin/claude-local) (adds a `laguna` alias and restarts the proxy when its code
 has changed). The core of it:
 
 ```bash
@@ -421,7 +425,7 @@ chmod +x ~/.local/bin/claude-local      # ~/.local/bin must be on PATH
 
 ### 5.4b 🪟 Windows: `%USERPROFILE%\.local\bin\claude-local.ps1`
 
-The repo version is `bin/windows/claude-local.ps1` (it finds the proxy next to itself). The core of it:
+The repo version is [bin/windows/claude-local.ps1](bin/windows/claude-local.ps1) (it finds the proxy next to itself). The core of it:
 
 ```powershell
 # Claude Code backed by a local Ollama model.
