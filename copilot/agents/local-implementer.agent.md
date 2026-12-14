@@ -2,7 +2,8 @@
 name: Local Implementer
 description: Implement PLAN.md one step at a time with plan-step, on a local Ollama model.
 tools: ['read', 'edit', 'execute']
-model: ['ollama-models/gpt-oss-20b-code:latest', 'ollama-models/gemma4-12b-code:latest']   # names as shown in the Copilot model picker
+# First available wins. ollama-models/... = VS Code Ollama extension; ollama/... = Copilot CLI (providers.json).
+model: ['ollama-models/gpt-oss-20b-code:latest', 'ollama-models/gemma4-12b-code:latest', 'ollama/gpt-oss-20b-code:latest', 'ollama/gemma4-12b-code:latest']
 model-policy: preferred
 reasoning-effort: medium
 disable-model-invocation: true

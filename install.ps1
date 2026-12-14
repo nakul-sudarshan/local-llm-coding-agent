@@ -1,6 +1,6 @@
 # Install the local LLM coding setup for the current user (Windows).
 #
-#   powershell -ExecutionPolicy Bypass -File .\install.ps1            # scripts, commands, agents, settings
+#   powershell -ExecutionPolicy Bypass -File .\install.ps1            # scripts, commands, agents, providers.json, settings
 #   powershell -ExecutionPolicy Bypass -File .\install.ps1 -Models    # also build the *-code Ollama models
 #   ... -Force                                                         # overwrite files that exist and differ
 #
@@ -33,6 +33,7 @@ Put 'bin\windows\plan-step'            "$bin\plan-step"          # Git Bash shim
 Get-ChildItem 'claude\commands\*.md' | ForEach-Object { Put $_.FullName "$HOME\.claude\commands\$($_.Name)" }
 Get-ChildItem 'copilot\agents\*.md'  | ForEach-Object { Put $_.FullName "$HOME\.copilot\agents\$($_.Name)" }
 Put 'claude\local-settings.windows.json' "$HOME\.claude\local-settings.json"
+Put 'copilot\providers.json'             "$HOME\.copilot\providers.json"   # Copilot CLI: Ollama models (section 6.2)
 
 if ($Models) {
     Get-ChildItem 'modelfiles' -Directory | ForEach-Object {
@@ -53,6 +54,6 @@ if (($userPath -split ';') -notcontains $bin) {
     [Environment]::SetEnvironmentVariable('Path', "$userPath;$bin", 'User')
     Write-Host "`nAdded $bin to your user PATH. Open a new terminal."
 }
-foreach ($cmd in 'py', 'claude', 'ollama', 'git') {
+foreach ($cmd in 'py', 'claude', 'ollama', 'git', 'copilot') {
     if (-not (Get-Command $cmd -ErrorAction SilentlyContinue)) { Write-Host "NOTE: '$cmd' not found on PATH." }
 }

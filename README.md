@@ -4,7 +4,8 @@ A general guide to:
 
 1. running coding models locally with **Ollama**,
 2. tuning them with **Modelfiles**,
-3. using them as the backend for **Claude Code** (`claude-local`) and **VS Code Copilot**, and
+3. using them as the backend for **Claude Code** (`claude-local`), **VS Code Copilot** and the
+   **Copilot CLI** (`copilot` in the terminal), and
 4. splitting work so a **cloud model plans and reviews** while a **local model writes the code**.
 
 Each section that depends on the operating system has an **🐧 Ubuntu** part and a **🪟 Windows** part.
@@ -30,7 +31,8 @@ bin/
 modelfiles/<name>/Modelfile       the *-code models (section 4.3)
 claude/commands/*.md              Claude Code slash commands: plan-for-local, execute-plan, review-local
 claude/local-settings*.json       permissions + Stop hook for claude-local (Ubuntu / Windows)
-copilot/agents/*.agent.md         VS Code Copilot agents: Local Planner / Implementer / Reviewer
+copilot/agents/*.agent.md         Copilot agents (VS Code and CLI): Local Planner / Implementer / Reviewer
+copilot/providers.json            Copilot CLI: registers the Ollama *-code models (section 6.2)
 ```
 
 ## Quick install
@@ -47,7 +49,8 @@ The installers copy everything into `~/.local/bin`, `~/.claude` and `~/.copilot`
 pulled, and add `~/.local/bin` to `PATH` on Windows (on Ubuntu they print the line to add).
 **Existing files that differ are skipped**; use `FORCE=1 ./install.sh` / `-Force` to overwrite them.
 
-Test: `claude-local -p "say hi"`.
+Test: `claude-local -p "say hi"`. For the Copilot CLI, finish section 6.2, then test with
+`copilot --model ollama/gpt-oss-20b-code:latest -p "say hi"`.
 
 ---
 
@@ -98,6 +101,7 @@ model's own judgment, so a weak model can't claim it finished when it didn't.
 | `plan-step` | CLI that gives the implementer one step at a time and runs the checks | Planner/Implementer/Reviewer |
 | `plan-step-stop-hook` | Claude Code Stop hook that stops the model ending a turn partway through a plan | Claude Code route |
 | Slash commands / custom agents | The three role prompts | Planner/Implementer/Reviewer |
+| `providers.json` | Tells the Copilot CLI which Ollama models exist and how big their context is | Copilot CLI route |
 
 `ollama-tool-proxy`, `plan-step` and `plan-step-stop-hook` are small Python scripts in `bin/` that
 use only the standard library (Python 3.8+), so the same files run on Ubuntu and Windows.
@@ -540,7 +544,21 @@ models usually work without it (`LOCAL_PROXY=0`).
 
 ---
 
-## 6. VS Code Copilot with a local model
+## 6. GitHub Copilot with a local model
+
+There are two Copilot front ends. They use the same agent files (section 7.6) but find local
+models in different ways:
+
+| | VS Code Copilot Chat (6.1) | Copilot CLI, `copilot` in a terminal (6.2) |
+|---|---|---|
+| How it reaches Ollama | The **Ollama** VS Code extension | Built in: a model provider in `~/.copilot/providers.json` |
+| Model name in an agent's `model:` | `ollama-models/<model>`, e.g. `ollama-models/gpt-oss-20b-code:latest` | `<provider>/<model>`, e.g. `ollama/gpt-oss-20b-code:latest` |
+
+If an agent lists no name the front end knows, Copilot quietly falls back to the current model, so
+**Local Implementer** ends up on a cloud model (e.g. Sonnet). The shipped
+`local-implementer.agent.md` lists both kinds of name; each front end uses the first one it knows.
+
+### 6.1 VS Code Copilot Chat
 
 1. Install the **Ollama** extension in VS Code. Your local models then show up in the Copilot
    Chat model picker (e.g. as `ollama-models/<name>`). Note the exact names; you need them in section 7.6.
@@ -553,6 +571,106 @@ models usually work without it (`LOCAL_PROXY=0`).
 |---|---|---|
 | VS Code user settings | `~/.config/Code/User/settings.json` | `%APPDATA%\Code\User\settings.json` |
 | Terminal for agent commands | bash (default) | Set **Git Bash** as default: `"terminal.integrated.defaultProfile.windows": "Git Bash"`. The role prompts use bash syntax (`cd X && ...`, `grep -n`) |
+
+### 6.2 Copilot CLI
+
+The Copilot CLI doesn't use the VS Code extension. It talks to Ollama's OpenAI-compatible endpoint
+(`http://127.0.0.1:11434/v1`) itself, as a **bring-your-own-model (BYOK)** provider. GitHub-hosted
+models stay available next to it, so the planner and reviewer agents still run in the cloud while
+the implementer runs locally. Local models don't use Copilot credits.
+
+The installers copy `copilot/providers.json` to `~/.copilot/providers.json`. It defines one provider
+called `ollama` and the two `*-code` models the implementer uses:
+
+```json
+{
+  "providers": [
+    { "name": "ollama", "type": "openai", "baseUrl": "http://127.0.0.1:11434/v1", "modelProvider": "ollama" }
+  ],
+  "models": [
+    { "id": "gpt-oss-20b-code:latest", "provider": "ollama", "maxPromptTokens": 56000, "maxOutputTokens": 8000 },
+    { "id": "gemma4-12b-code:latest",  "provider": "ollama", "maxPromptTokens": 56000, "maxOutputTokens": 8000 }
+  ]
+}
+```
+
+- **The model ID is `<provider name>/<id>`**: `ollama/gpt-oss-20b-code:latest`. You use it in
+  `--model`, `COPILOT_MODEL` and an agent's `model:` list.
+- **Set `maxPromptTokens` + `maxOutputTokens` to fit `num_ctx`** (65536 in our Modelfiles). For a
+  model it doesn't know, the CLI assumes 128K, so it would overfill the context before compacting.
+- **To add a model** (e.g. `laguna-xs-2.1-code:latest`), add a `models` entry, or run `/model` in
+  the CLI: Ollama models appear under **"Local and self-hosted"**, and selecting one saves it to
+  `providers.json`. If you added models that way instead of using the shipped file, check the
+  provider name `/model` shows and use it in the agent's `model:` line.
+- **Don't use the `COPILOT_PROVIDER_BASE_URL` / `COPILOT_MODEL` environment variables** for this
+  setup. They send *every* request, planner and reviewer included, to that one provider.
+- The installer **skips** an existing `providers.json` that differs. Copy the `ollama` provider and
+  the two model entries into your file by hand (or use `FORCE=1` / `-Force` to replace it).
+- **Updating an older install:** the installer also skips `local-implementer.agent.md` if your copy
+  differs, so the old one (VS Code names only) stays. Re-run with `FORCE=1` / `-Force`, or add the
+  `ollama/...` names to its `model:` line yourself. An agent in `~/.copilot/agents/` overrides one
+  with the same name in a repo's `.github/agents/`.
+
+#### 6.2a 🐧 Ubuntu
+
+```bash
+npm install -g @github/copilot          # needs a recent Node.js; or see GitHub's install docs
+copilot                                  # first start: run /login, then /config model to pick a
+                                         # cloud default (e.g. Claude Sonnet), then /exit
+./install.sh                             # copies the agents and ~/.copilot/providers.json
+copilot --model ollama/gpt-oss-20b-code:latest -p "say hi"   # local model answers
+```
+
+| | 🐧 Ubuntu |
+|---|---|
+| Providers file | `~/.copilot/providers.json` |
+| Agents | `~/.copilot/agents/` |
+| Shell for agent commands | bash, so the role prompts work as written |
+| Ollama address | `http://127.0.0.1:11434`; another local port: set `OLLAMA_HOST` before starting `copilot` |
+
+#### 6.2b 🪟 Windows
+
+```powershell
+winget install GitHub.Copilot           # or: npm install -g @github/copilot
+winget install Microsoft.PowerShell     # PowerShell 7 (pwsh); the CLI runs agent commands in it
+copilot                                  # first start: /login, then /config model (cloud default), /exit
+powershell -ExecutionPolicy Bypass -File .\install.ps1     # agents + %USERPROFILE%\.copilot\providers.json
+copilot --model ollama/gpt-oss-20b-code:latest -p "say hi"
+```
+
+On Windows the CLI runs the agent's shell commands in **PowerShell** (`pwsh`), not Git Bash. The role
+prompts are written for bash:
+
+- `cd X && ...` works in PowerShell 7. It does **not** work in Windows PowerShell 5.1, which is
+  why the CLI needs `pwsh`.
+- `plan-step` works, through `plan-step.cmd`. Its Verify commands still run in Git Bash (section 7.3).
+- `grep -n` isn't a PowerShell command. Put Git for Windows' tools on the **end** of your user `PATH`
+  so it exists. Because they go at the end, the Windows `find` and `sort` still come first:
+
+  ```powershell
+  $u = [Environment]::GetEnvironmentVariable('Path','User')
+  [Environment]::SetEnvironmentVariable('Path', "$u;C:\Program Files\Git\usr\bin", 'User')   # new terminal afterwards
+  ```
+
+| | 🪟 Windows |
+|---|---|
+| Providers file | `%USERPROFILE%\.copilot\providers.json` |
+| Agents | `%USERPROFILE%\.copilot\agents\` |
+| Shell for agent commands | PowerShell 7 (`pwsh`), plus Git's `usr\bin` on `PATH` for `grep` |
+| Ollama address | `http://127.0.0.1:11434`; another local port: `setx OLLAMA_HOST 127.0.0.1:<port>` |
+
+#### 6.2c Check it (both systems)
+
+```text
+copilot --model ollama/gpt-oss-20b-code:latest -p "Reply OK and name your model"   # → ollama/gpt-oss-20b-code:latest
+copilot
+> /agent local-implementer
+ ● Model changed from GitHub Copilot • Claude Sonnet 5.5 to ollama/gpt-oss-20b-code:latest
+```
+
+If you see `Could not apply preferred model for Local Implementer: None of the agent's preferred
+models are available; using the current model` instead, no name in the agent's `model:` list
+matches `providers.json`: compare it with what `/model` shows.
 
 ---
 
@@ -657,6 +775,7 @@ Copy-Item bin\plan-step.py, bin\plan-step-stop-hook.py, bin\windows\plan-step, b
 | Claude Code local-only settings | `~/.claude/local-settings.json` | `%USERPROFILE%\.claude\local-settings.json` |
 | Copilot custom agents (all projects) | `~/.copilot/agents/` | `%USERPROFILE%\.copilot\agents\` |
 | Copilot custom agents (one repo, shared with the team) | `.github/agents/` in the repo | same |
+| Copilot CLI model providers (Ollama) | `~/.copilot/providers.json` | `%USERPROFILE%\.copilot\providers.json` |
 
 ```
 .claude/commands/
@@ -664,10 +783,12 @@ Copy-Item bin\plan-step.py, bin\plan-step-stop-hook.py, bin\windows\plan-step, b
 ├── execute-plan.md     # run in `claude-local`
 └── review-local.md     # run in normal (cloud) `claude`
 
-.copilot/agents/
-├── local-planner.agent.md      # cloud model
-├── local-implementer.agent.md  # local Ollama model
-└── local-reviewer.agent.md     # cloud model
+.copilot/
+├── agents/
+│   ├── local-planner.agent.md      # cloud model
+│   ├── local-implementer.agent.md  # local Ollama model
+│   └── local-reviewer.agent.md     # cloud model
+└── providers.json                  # Copilot CLI only: the Ollama provider + models (section 6.2)
 ```
 
 ### 7.5 Claude Code: slash commands and settings
@@ -848,9 +969,10 @@ If a step is still neither `[x]` nor `[!]`, it prints a message and exits with *
 makes Claude Code tell the model to continue. If `stop_hook_active` is true it exits 0, so it
 can't loop forever.
 
-### 7.6 VS Code Copilot: custom agents
+### 7.6 Copilot custom agents (VS Code and CLI)
 
 These are the same three roles, as `*.agent.md` files (complete versions in `copilot/agents/`).
+VS Code Copilot Chat and the Copilot CLI both read them from `~/.copilot/agents/`.
 The frontmatter picks the model and tools for each role:
 
 ```yaml
@@ -870,7 +992,8 @@ model-policy: preferred
 name: Local Implementer
 description: Implement PLAN.md one step at a time with plan-step, on a local Ollama model.
 tools: ['read', 'edit', 'execute']            # no 'search': it grep's in the terminal instead
-model: ['ollama-models/gpt-oss-20b-code:latest', 'ollama-models/gemma4-12b-code:latest']   # names from the model picker
+# First available wins. ollama-models/... = VS Code Ollama extension; ollama/... = Copilot CLI (providers.json).
+model: ['ollama-models/gpt-oss-20b-code:latest', 'ollama-models/gemma4-12b-code:latest', 'ollama/gpt-oss-20b-code:latest', 'ollama/gemma4-12b-code:latest']
 model-policy: preferred
 reasoning-effort: medium
 disable-model-invocation: true
@@ -887,6 +1010,11 @@ model: ['claude-sonnet-5.5', 'auto']
 model-policy: preferred
 ---
 ```
+
+**Model names differ between the two front ends** (section 6): VS Code knows the extension's
+`ollama-models/...` names, the CLI knows `<provider>/<model>` from `providers.json`. With
+`model-policy: preferred` each one takes the first name it knows, so one file serves both. If you
+rename the provider or the models, update this list, or the implementer silently runs on the cloud model.
 
 The **bodies** are the same as the Claude Code commands in 7.5, with these changes:
 
@@ -917,9 +1045,28 @@ claude                                   # cloud
 # if fix steps were added → claude-local, /execute-plan again
 ```
 
-**Copilot:** choose **Local Planner** → describe the task → **new chat**, choose **Local
+**VS Code Copilot:** choose **Local Planner** → describe the task → **new chat**, choose **Local
 Implementer** → send the plan folder or "go" → choose **Local Reviewer** → repeat if fix steps were
 added.
+
+**Copilot CLI (both systems):**
+
+```text
+cd my-project
+copilot --agent local-planner            # cloud
+> add retry and timeout handling to the REST client
+> /exit
+copilot --agent local-implementer        # local model: "Model changed ... to ollama/gpt-oss-20b-code:latest"
+> plans/01_retry                         # or: go
+> /exit
+copilot --agent local-reviewer           # cloud
+> plans/01_retry
+# if fix steps were added → copilot --agent local-implementer again
+```
+
+Inside a running session, `/agent local-implementer` switches agent (and model) too, but a fresh
+session per role keeps the local model's 64K context clean. `--agent` takes the file name
+(`local-implementer`), not the display name.
 
 **Several plans:** use one folder per plan (each with its own `PLAN.md` and `.plan/`), lock them
 with `plan-step --plan <folder> lock ...`, give the planner at most 3–5 plans per chat, and use
@@ -953,7 +1100,11 @@ with `plan-step --plan <folder> lock ...`, give the planner at most 3–5 plans 
 | 🪟 `claude-local.ps1 cannot be loaded` | Use the `.cmd` shim, or `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` |
 | 🪟 `plan-step: command not found` in Git Bash | The extensionless bash shim is missing, or has CRLF line endings |
 | 🪟 Verify fails with WSL or path errors | `bash` resolved to WSL; run from Git Bash (see 7.3) |
-| 🪟 Copilot agent commands fail (`&&`, `grep`) | Set Git Bash as the default VS Code terminal (section 6) |
+| 🪟 Copilot agent commands fail (`&&`, `grep`) | VS Code: set Git Bash as the default terminal (6.1) · CLI: install PowerShell 7 and put Git's `usr\bin` on `PATH` (6.2b) |
+| Copilot CLI: `/agent local-implementer` stays on Sonnet / "None of the agent's preferred models are available" | The agent's `model:` names don't match `providers.json`: use `ollama/<model>` (provider name + `/` + id) and check with `/model` (6.2) |
+| Copilot CLI: still on Sonnet after fixing the agent in `.github/agents/` | An older `local-implementer.agent.md` in `~/.copilot/agents/` overrides it: update or delete that copy |
+| Copilot CLI: "No supported model available" | No default model set: run `/config model` and pick a cloud model, or start with `--model` |
+| Copilot CLI: local model loses track / context errors | `maxPromptTokens` + `maxOutputTokens` in `providers.json` must fit the Modelfile's `num_ctx` |
 | Requests time out behind a corporate proxy | `NO_PROXY` / VS Code `http.noProxy` for localhost |
 
 ---
@@ -967,7 +1118,9 @@ with `plan-step --plan <folder> lock ...`, give the planner at most 3–5 plans 
 - [ ] Base models pulled, `-code` models created from Modelfiles, `ollama ps` shows GPU
 - [ ] Claude Code installed; `~/.local/bin` on `PATH`
 - [ ] `./install.sh --models` (scripts, commands, agents, `local-settings.json`, `*-code` models)
-- [ ] (Copilot) Ollama extension installed; agent model names match the model picker
+- [ ] (VS Code Copilot) Ollama extension installed; agent model names match the model picker
+- [ ] (Copilot CLI) `copilot` installed, `/login`, cloud default set with `/config model`; `~/.copilot/providers.json` in place;
+      `copilot --model ollama/gpt-oss-20b-code:latest -p "say hi"` answers
 - [ ] Test: `claude-local -p "say hi"`, then a small plan from start to finish
 
 ### 🪟 Windows
@@ -979,5 +1132,8 @@ with `plan-step --plan <folder> lock ...`, give the planner at most 3–5 plans 
 - [ ] Claude Code installed
 - [ ] `install.ps1 -Models` (scripts, shims, commands, agents, `local-settings.json`, `*-code` models, `PATH`)
 - [ ] New terminal opened; `claude-local`, `plan-step` (PowerShell) and `plan-step` (Git Bash) all found
-- [ ] (Copilot) Ollama extension; Git Bash as default terminal; agent model names match the model picker
+- [ ] (VS Code Copilot) Ollama extension; Git Bash as default terminal; agent model names match the model picker
+- [ ] (Copilot CLI) `copilot` + PowerShell 7 installed, `/login`, cloud default set with `/config model`;
+      `%USERPROFILE%\.copilot\providers.json` in place; Git's `usr\bin` on `PATH`;
+      `copilot --model ollama/gpt-oss-20b-code:latest -p "say hi"` answers
 - [ ] Test: `claude-local -p "say hi"`, then a small plan from start to finish

@@ -1,0 +1,14 @@
+{
+  "providers": [
+    {
+      "name": "ollama",
+      "type": "openai",
+      "baseUrl": "http://127.0.0.1:11434/v1",
+      "modelProvider": "ollama"
+    }
+  ],
+  "models": [
+    { "id": "gpt-oss-20b-code:latest", "provider": "ollama", "maxPromptTokens": 56000, "maxOutputTokens": 8000 },
+    { "id": "gemma4-12b-code:latest",  "provider": "ollama", "maxPromptTokens": 56000, "maxOutputTokens": 8000 }
+  ]
+}

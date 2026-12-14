@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install the local LLM coding setup for the current user (Ubuntu / Linux).
 #
-#   ./install.sh            # install scripts, Claude commands, Copilot agents, local-settings.json
+#   ./install.sh            # install scripts, Claude commands, Copilot agents + providers.json, local-settings.json
 #   ./install.sh --models   # also build the *-code Ollama models (base models must be pulled first)
 #   FORCE=1 ./install.sh    # overwrite files that already exist and differ
 set -euo pipefail
@@ -29,6 +29,7 @@ put bin/plan-step-stop-hook.py   "$BIN/plan-step-stop-hook"   755
 for f in claude/commands/*.md; do put "$f" "$HOME/.claude/commands/$(basename "$f")"; done
 for f in copilot/agents/*.md;  do put "$f" "$HOME/.copilot/agents/$(basename "$f")"; done
 put claude/local-settings.json "$HOME/.claude/local-settings.json"
+put copilot/providers.json    "$HOME/.copilot/providers.json"   # Copilot CLI: Ollama models (section 6.2)
 
 if [[ "${1:-}" == "--models" ]]; then
   for dir in modelfiles/*/; do
@@ -49,3 +50,4 @@ esac
 command -v python3 >/dev/null || echo "NOTE: python3 not found; plan-step and the proxy need it."
 command -v claude  >/dev/null || echo "NOTE: claude not found; install Claude Code first."
 command -v ollama  >/dev/null || echo "NOTE: ollama not found; install Ollama first."
+command -v copilot >/dev/null || echo "NOTE: copilot not found (only needed for the Copilot CLI route, section 6.2)."
